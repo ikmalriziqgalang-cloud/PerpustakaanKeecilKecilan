@@ -4,9 +4,9 @@ from contextlib import redirect_stdout
 from datetime import datetime
 from unittest.mock import patch
 
-from koleksi_buku import KoleksiBuku
-from peminjaman import Peminjaman
-from pengguna import Pengguna
+from models.koleksi_buku import KoleksiBuku
+from models.peminjaman import Peminjaman
+from models.pengguna import Pengguna
 
 
 def jalankan(fungsi, masukan):
