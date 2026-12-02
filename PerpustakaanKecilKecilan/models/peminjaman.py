@@ -4,10 +4,19 @@ from models.buku import Kategori
 LAMA_PINJAM = 7
 LAMA_PERPANJANG = 7
 MAKS_PERPANJANG = 2
-DENDA_PER_HARI = 9000
+DENDA_PER_HARI = 1000
+PESAN_BELUM_LOGIN = "Anda belum login. Silakan login terlebih dahulu."
 
 
 class Peminjaman:
+    """Mengatur peminjaman, perpanjangan, dan pengembalian buku.
+
+    Ada dua cara memakainya:
+    - Konsol  : peminjaman(), perpanjang(), kembalikan()  (memakai input/print)
+    - Antarmuka (Streamlit): pinjam_buku(), perpanjang_buku(), kembalikan_buku()
+      yang menerima parameter dan mengembalikan (berhasil, pesan).
+    """
+
     def __init__(self, koleksi, pengguna_aktif=None, fungsi_login=None):
         self.koleksi = koleksi
         self.pengguna_aktif = pengguna_aktif
@@ -15,13 +24,16 @@ class Peminjaman:
         self.log_peminjaman = {}
         self._nomor = 0
 
-    # Fitur 1
+    # login
+    def sudah_login(self):
+        return self.pengguna_aktif is not None and self.pengguna_aktif.sedang_login
+
     def __pastikan_login(self):
-        if self.pengguna_aktif is None or not self.pengguna_aktif.sedang_login:
-            print("Anda belum login. Silakan login terlebih dahulu.")
+        if not self.sudah_login():
+            print(PESAN_BELUM_LOGIN)
             if self.fungsi_login is not None:
                 self.pengguna_aktif = self.fungsi_login()
-        return self.pengguna_aktif is not None and self.pengguna_aktif.sedang_login
+        return self.sudah_login()
 
     def __input_tanggal(self, teks):
         input_tgl = input(f"{teks} (YYYY-MM-DD) [Enter untuk Hari Ini]: ")
@@ -33,28 +45,18 @@ class Peminjaman:
             print("Format tanggal salah!")
             return None
 
-    # Fitur 2, 3, 4
-    def peminjaman(self):
-        if not self.__pastikan_login():
-            return
-
-        kode = input("Masukan Kode Buku: ")
+    # Pinjam (Fitur 2, 3, 4) 
+    def _cek_pinjam(self, kode):
         item = self.koleksi.cari_by_id_buku(kode)
         if item is None:
-            print("Kode tidak ditemukan")
-            return
+            return None, "Kode tidak ditemukan"
         if item.kategori == Kategori.MAJALAH:
-            print("Majalah hanya boleh dibaca di Perpustakaan")
-            return
+            return None, "Majalah hanya boleh dibaca di Perpustakaan"
         if not item.tersedia:
-            print(f"Tidak tersedia, status: {item.status}")
-            return
+            return None, f"Tidak tersedia, status: {item.status}"
+        return item, None
 
-        tgl_pinjam = self.__input_tanggal("Masukan Tanggal Pinjam")
-        if tgl_pinjam is None:
-            print("Peminjaman dibatalkan.")
-            return
-
+    def _lakukan_pinjam(self, item, tgl_pinjam):
         jatuh_tempo = tgl_pinjam + timedelta(days=LAMA_PINJAM)
         self._nomor += 1
         catatan = {
@@ -71,89 +73,137 @@ class Peminjaman:
         item.pinjam()
         self.log_peminjaman[item.id_buku] = catatan
         self.pengguna_aktif.tambah_peminjaman(catatan)
+        return "\n".join([
+            "Peminjaman berhasil",
+            f"Peminjam      : {self.pengguna_aktif.nama}",
+            f"Judul         : {item.judul}",
+            f"Tgl Pinjam    : {tgl_pinjam.strftime('%Y-%m-%d')}",
+            f"Batas Kembali : {jatuh_tempo.strftime('%Y-%m-%d')} (Maksimal 1 minggu)",
+        ])
 
-        print("Peminjaman berhasil")
-        print(f"Peminjam      : {self.pengguna_aktif.nama}")
-        print(f"Judul         : {item.judul}")
-        print(f"Tgl Pinjam    : {tgl_pinjam.strftime('%Y-%m-%d')}")
-        print(f"Batas Kembali : {jatuh_tempo.strftime('%Y-%m-%d')} (Maksimal 1 minggu)")
+    def pinjam_buku(self, kode, tgl_pinjam=None):
+        """Versi UI. Mengembalikan (berhasil, pesan)."""
+        if not self.sudah_login():
+            return False, PESAN_BELUM_LOGIN
+        item, error = self._cek_pinjam(kode)
+        if error:
+            return False, error
+        return True, self._lakukan_pinjam(item, tgl_pinjam or datetime.now())
 
-    # Fitur 6
-    def perpanjang(self):
+    def peminjaman(self):
+        """Versi konsol."""
         if not self.__pastikan_login():
             return
+        item, error = self._cek_pinjam(input("Masukan Kode Buku: "))
+        if error:
+            print(error)
+            return
+        tgl_pinjam = self.__input_tanggal("Masukan Tanggal Pinjam")
+        if tgl_pinjam is None:
+            print("Peminjaman dibatalkan.")
+            return
+        print(self._lakukan_pinjam(item, tgl_pinjam))
 
-        kode = input("Masukan kode yang ingin diperpanjang: ")
+    # Perpanjang (Fitur 6)
+    def _cek_perpanjang(self, kode):
         item = self.koleksi.cari_by_id_buku(kode)
         if item is None:
-            print("Kode tidak ditemukan")
-            return
-
+            return None, None, "Kode tidak ditemukan"
         data = self.log_peminjaman.get(item.id_buku)
         if data is None:
-            print("Koleksi ini sedang tidak dipinjam!")
-            return
+            return None, None, "Koleksi ini sedang tidak dipinjam!"
         if data["id_pengguna"] != self.pengguna_aktif.id_pengguna:
-            print("Koleksi ini dipinjam oleh pengguna lain!")
-            return
+            return None, None, "Koleksi ini dipinjam oleh pengguna lain!"
+        return item, data, None
 
+    def _lakukan_perpanjang(self, data, tgl_sekarang):
+        if tgl_sekarang > data["jatuh_tempo"]:
+            hari = (tgl_sekarang - data["jatuh_tempo"]).days
+            return False, (f"Sudah lewat jatuh tempo {hari} hari. "
+                           "Tidak bisa diperpanjang, silakan kembalikan.")
+        if data["perpanjang"] >= MAKS_PERPANJANG:
+            return False, f"Batas perpanjangan ({MAKS_PERPANJANG}x) sudah tercapai!"
+        data["jatuh_tempo"] += timedelta(days=LAMA_PERPANJANG)
+        data["perpanjang"] += 1
+        return True, (f"Perpanjangan berhasil ({data['perpanjang']}/{MAKS_PERPANJANG}). "
+                      f"Batas baru pengembalian: {data['jatuh_tempo'].strftime('%Y-%m-%d')}")
+
+    def perpanjang_buku(self, kode, tgl_sekarang=None):
+        """Versi UI. Mengembalikan (berhasil, pesan)."""
+        if not self.sudah_login():
+            return False, PESAN_BELUM_LOGIN
+        item, data, error = self._cek_perpanjang(kode)
+        if error:
+            return False, error
+        return self._lakukan_perpanjang(data, tgl_sekarang or datetime.now())
+
+    def perpanjang(self):
+        """Versi konsol."""
+        if not self.__pastikan_login():
+            return
+        item, data, error = self._cek_perpanjang(input("Masukan kode yang ingin diperpanjang: "))
+        if error:
+            print(error)
+            return
         tgl_sekarang = self.__input_tanggal("Masukan Tanggal Hari Ini")
         if tgl_sekarang is None:
             return
-        if tgl_sekarang > data["jatuh_tempo"]:
-            hari = (tgl_sekarang - data["jatuh_tempo"]).days
-            print(f"Sudah lewat jatuh tempo {hari} hari. Tidak bisa diperpanjang, silakan kembalikan.")
-            return
-        if data["perpanjang"] >= MAKS_PERPANJANG:
-            print(f"Batas perpanjangan ({MAKS_PERPANJANG}x) sudah tercapai!")
-            return
+        print(self._lakukan_perpanjang(data, tgl_sekarang)[1])
 
-        data["jatuh_tempo"] += timedelta(days=LAMA_PERPANJANG)
-        data["perpanjang"] += 1
-        print(f"Perpanjangan berhasil ({data['perpanjang']}/{MAKS_PERPANJANG}). "
-              f"Batas baru pengembalian: {data['jatuh_tempo'].strftime('%Y-%m-%d')}")
-
-    # Fitur 5 & 7
-    def kembalikan(self):
-        if not self.__pastikan_login():
-            return
-
-        kode = input("Masukan kode: ")
+    # Kembalikan (Fitur 5 & 7)
+    def _cek_kembalikan(self, kode):
         item = self.koleksi.cari_by_id_buku(kode)
         if item is None:
-            print("Kode tidak ditemukan")
-            return
+            return None, None, "Kode tidak ditemukan"
         if item.kategori == Kategori.MAJALAH:
-            print("Majalah tidak bisa dipinjam, jadi tidak perlu dikembalikan")
-            return
-
+            return None, None, "Majalah tidak bisa dipinjam, jadi tidak perlu dikembalikan"
         data = self.log_peminjaman.get(item.id_buku)
         if data is None:
-            print("Koleksi masih berada di perpustakaan / belum dipinjam")
-            return
+            return None, None, "Koleksi masih berada di perpustakaan / belum dipinjam"
         if data["id_pengguna"] != self.pengguna_aktif.id_pengguna:
-            print("Koleksi ini dipinjam oleh pengguna lain!")
-            return
+            return None, None, "Koleksi ini dipinjam oleh pengguna lain!"
+        return item, data, None
 
-        hilang = input("Apakah koleksi hilang? (y/n): ").strip().lower()
-        if hilang == "y":
+    def _lakukan_kembalikan(self, item, data, hilang, tgl_kembali):
+        if hilang:
             data["denda"] = item.harga
             data["status_peminjaman"] = "HILANG"
             del self.log_peminjaman[item.id_buku]
-            # buku sengaja TIDAK dikembalikan ke status tersedia karena hilang
-            print(f"Koleksi hilang. Wajib ganti rugi sesuai harga buku: {item.harga_format}")
-            return
+            return f"Koleksi hilang. Wajib ganti rugi sesuai harga buku: {item.harga_format}"
 
-        tgl_kembali = self.__input_tanggal("Masukan Tanggal Pengembalian")
-        if tgl_kembali is None:
-            return
-
+        baris = []
         if tgl_kembali > data["jatuh_tempo"]:
             hari_telat = (tgl_kembali - data["jatuh_tempo"]).days
             data["denda"] = hari_telat * DENDA_PER_HARI
-            print(f"Terlambat {hari_telat} hari. Denda keterlambatan: Rp {data['denda']:,}")
+            baris.append(f"Terlambat {hari_telat} hari. Denda keterlambatan: Rp {data['denda']:,}")
 
         item.kembalikan()
         data["status_peminjaman"] = "DIKEMBALIKAN"
         del self.log_peminjaman[item.id_buku]
-        print(f"Judul  : {item.judul} berhasil dikembalikan")
+        baris.append(f"Judul  : {item.judul} berhasil dikembalikan")
+        return "\n".join(baris)
+
+    def kembalikan_buku(self, kode, hilang=False, tgl_kembali=None):
+        """Versi UI. Mengembalikan (berhasil, pesan)."""
+        if not self.sudah_login():
+            return False, PESAN_BELUM_LOGIN
+        item, data, error = self._cek_kembalikan(kode)
+        if error:
+            return False, error
+        return True, self._lakukan_kembalikan(item, data, hilang, tgl_kembali or datetime.now())
+
+    def kembalikan(self):
+        """Versi konsol."""
+        if not self.__pastikan_login():
+            return
+        item, data, error = self._cek_kembalikan(input("Masukan kode: "))
+        if error:
+            print(error)
+            return
+        if input("Apakah koleksi hilang? (y/n): ").strip().lower() == "y":
+            print(self._lakukan_kembalikan(item, data, True, None))
+            return
+        tgl_kembali = self.__input_tanggal("Masukan Tanggal Pengembalian")
+        if tgl_kembali is None:
+            return
+        print(self._lakukan_kembalikan(item, data, False, tgl_kembali))
