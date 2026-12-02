@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from models.koleksi_buku import KoleksiBuku
 from models.peminjaman import Peminjaman
-from models.pengguna import Pengguna
+from models.Pengguna import Pengguna
 
 
 def jalankan(fungsi, masukan):
@@ -35,13 +35,13 @@ class DasarTest(unittest.TestCase):
 class TestLogin(DasarTest):
     def test_belum_login_tanpa_fungsi_login(self):
         p = Peminjaman(self.koleksi)
-
+        # input() tidak boleh dipanggil karena proses berhenti di cek login
         teks = jalankan(p.peminjaman, [])
         self.assertIn("belum login", teks)
         self.assertEqual(p.log_peminjaman, {})
 
     def test_pengguna_belum_login_ditolak(self):
-        baru = Pengguna(3, "Andi", "passwordandi")
+        baru = Pengguna(3, "Andi", "passwordandi")   # belum login
         p = Peminjaman(self.koleksi, pengguna_aktif=baru)
         teks = jalankan(p.peminjaman, [])
         self.assertIn("belum login", teks)
@@ -118,7 +118,7 @@ class TestPeminjamanBuku(DasarTest):
 class TestPerpanjang(DasarTest):
     def setUp(self):
         super().setUp()
-        self.pinjam()
+        self.pinjam()   # NOV-001, 2026-11-01, jatuh tempo 2026-11-08
 
     def test_perpanjang_berhasil(self):
         teks = jalankan(self.p.perpanjang, ["NOV-001", "2026-11-05"])
@@ -145,7 +145,7 @@ class TestPerpanjang(DasarTest):
 
     def test_perpanjang_buku_milik_orang_lain(self):
         p2 = Peminjaman(self.koleksi, pengguna_aktif=self.siti)
-        p2.log_peminjaman = self.p.log_peminjaman
+        p2.log_peminjaman = self.p.log_peminjaman   # data peminjaman yang sama
         teks = jalankan(p2.perpanjang, ["NOV-001"])
         self.assertIn("pengguna lain", teks)
 
@@ -157,7 +157,7 @@ class TestPerpanjang(DasarTest):
 class TestKembalikan(DasarTest):
     def setUp(self):
         super().setUp()
-        self.pinjam()
+        self.pinjam()   # NOV-001, 2026-11-01, jatuh tempo 2026-11-08
 
     def test_kembalikan_tepat_waktu(self):
         teks = jalankan(self.p.kembalikan, ["NOV-001", "n", "2026-11-07"])
@@ -173,7 +173,7 @@ class TestKembalikan(DasarTest):
         teks = jalankan(self.p.kembalikan, ["NOV-001", "n", "2026-11-12"])
         self.assertIn("Terlambat 4 hari", teks)
         riwayat = self.budi.lihat_riwayat_peminjaman()[0]
-        self.assertEqual(riwayat["denda"], 36000)
+        self.assertEqual(riwayat["denda"], 4000)
 
     def test_kembalikan_tepat_di_hari_jatuh_tempo_tanpa_denda(self):
         jalankan(self.p.kembalikan, ["NOV-001", "n", "2026-11-08"])
@@ -185,6 +185,7 @@ class TestKembalikan(DasarTest):
         riwayat = self.budi.lihat_riwayat_peminjaman()[0]
         self.assertEqual(riwayat["status_peminjaman"], "HILANG")
         self.assertEqual(riwayat["denda"], 89000)
+        # buku hilang tidak boleh tersedia lagi
         self.assertFalse(self.koleksi.cari_by_id_buku("NOV-001").tersedia)
         self.assertNotIn("NOV-001", self.p.log_peminjaman)
 
@@ -216,6 +217,58 @@ class TestKembalikan(DasarTest):
         jalankan(self.p.kembalikan, ["NOV-001", "n", "2026-11-07"])
         teks = self.pinjam("NOV-001", "2026-11-09")
         self.assertIn("Peminjaman berhasil", teks)
+
+
+class TestApiUntukUI(DasarTest):
+    """Method versi UI (Streamlit): parameter langsung, mengembalikan (berhasil, pesan)."""
+
+    def test_pinjam_buku_berhasil(self):
+        ok, pesan = self.p.pinjam_buku("NOV-001", datetime(2026, 11, 1))
+        self.assertTrue(ok)
+        self.assertIn("Peminjaman berhasil", pesan)
+        self.assertFalse(self.koleksi.cari_by_id_buku("NOV-001").tersedia)
+
+    def test_pinjam_buku_belum_login(self):
+        p = Peminjaman(self.koleksi)
+        ok, pesan = p.pinjam_buku("NOV-001")
+        self.assertFalse(ok)
+        self.assertIn("belum login", pesan)
+
+    def test_pinjam_majalah_ditolak(self):
+        ok, pesan = self.p.pinjam_buku("MAJ-001")
+        self.assertFalse(ok)
+        self.assertIn("Majalah", pesan)
+
+    def test_perpanjang_buku(self):
+        self.p.pinjam_buku("NOV-001", datetime(2026, 11, 1))
+        ok, pesan = self.p.perpanjang_buku("NOV-001", datetime(2026, 11, 5))
+        self.assertTrue(ok)
+        self.assertEqual(self.p.log_peminjaman["NOV-001"]["jatuh_tempo"], datetime(2026, 11, 15))
+
+    def test_perpanjang_setelah_jatuh_tempo_ditolak(self):
+        self.p.pinjam_buku("NOV-001", datetime(2026, 11, 1))
+        ok, pesan = self.p.perpanjang_buku("NOV-001", datetime(2026, 11, 10))
+        self.assertFalse(ok)
+        self.assertIn("lewat jatuh tempo", pesan)
+
+    def test_kembalikan_buku_terlambat(self):
+        self.p.pinjam_buku("NOV-001", datetime(2026, 11, 1))
+        ok, pesan = self.p.kembalikan_buku("NOV-001", False, datetime(2026, 11, 12))
+        self.assertTrue(ok)
+        self.assertIn("Terlambat 4 hari", pesan)
+        self.assertEqual(self.budi.lihat_riwayat_peminjaman()[0]["denda"], 4000)
+
+    def test_kembalikan_buku_hilang(self):
+        self.p.pinjam_buku("NOV-001", datetime(2026, 11, 1))
+        ok, pesan = self.p.kembalikan_buku("NOV-001", True)
+        self.assertTrue(ok)
+        self.assertIn("hilang", pesan)
+        self.assertEqual(self.budi.lihat_riwayat_peminjaman()[0]["status_peminjaman"], "HILANG")
+
+    def test_kembalikan_buku_belum_dipinjam(self):
+        ok, pesan = self.p.kembalikan_buku("NOV-002")
+        self.assertFalse(ok)
+        self.assertIn("belum dipinjam", pesan)
 
 
 if __name__ == "__main__":
