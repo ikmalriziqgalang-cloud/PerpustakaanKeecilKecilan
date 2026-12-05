@@ -1,33 +1,33 @@
 from models.buku import Kategori
-from models.koleksi_buku import KoleksiBuku
-from models.Perpustakaan import Perpustakaan, PerpustakaanError
-from models.peminjaman import Peminjaman
-from models.Pengguna import Pengguna, PenggunaError
-
-DAFTAR_PENGGUNA = {
-    1: Pengguna(1, "Budi", "rahasia123"),
-    2: Pengguna(2, "Siti", "passwordsiti"),
-}
+from models.penyimpanan import muat_sistem, simpan_sistem
+from models.perpustakaan import PerpustakaanError
+from models.Pengguna import PenggunaError
 
 
-def login_dari_input():
+def login_dari_input(akun):
     """Minta ID dan password, lalu kembalikan objek Pengguna jika berhasil."""
-    try:
-        id_pengguna = int(input("ID Pengguna: "))
-    except ValueError:
-        print("ID harus berupa angka.")
-        return None
-    pengguna = DAFTAR_PENGGUNA.get(id_pengguna)
+    pengguna = akun.cari(input("ID Pengguna: "))
     if pengguna is None:
-        print("Pengguna tidak terdaftar.")
+        print("ID tidak terdaftar (ID berupa angka).")
         return None
     try:
         pengguna.login(input("Password: "))
     except PenggunaError as e:
         print(e)
         return None
-    print(f"Selamat datang, {pengguna.nama}!")
+    print(f"Selamat datang, {pengguna.nama} ({pengguna.label_role})!")
     return pengguna
+
+
+def signup_dari_input(akun):
+    """Daftar akun pengunjung baru; ID dibuat otomatis."""
+    try:
+        pengguna = akun.daftar(input("Nama: "), input("Password (min. 6 karakter): "),
+                               input("Ulangi password: "))
+    except PenggunaError as e:
+        print(f"Pendaftaran gagal: {e}")
+        return
+    print(f"Pendaftaran berhasil! ID kamu: {pengguna.id_pengguna} (pakai ID ini untuk login).")
 
 
 def pilih_kategori():
@@ -55,9 +55,9 @@ def tampil_data_pengguna(peminjaman, jenis):
 
 
 def main():
-    koleksi = KoleksiBuku()
-    perpus = Perpustakaan("Perpustakaan Kecil", koleksi)
-    peminjaman = Peminjaman(koleksi, fungsi_login=login_dari_input)
+    sistem = muat_sistem()          # data dibaca dari data/perpustakaan.json
+    akun, perpus, peminjaman = sistem["akun"], sistem["perpus"], sistem["peminjaman"]
+    peminjaman.fungsi_login = lambda: login_dari_input(akun)
 
     menu = """
 ===== {nama} =====
@@ -66,7 +66,8 @@ def main():
 3. Cari buku            8. Riwayat peminjaman saya
 4. Filter kategori      9. Status peminjaman saya
 5. Pinjam buku         10. Login / Logout
-0. Keluar"""
+11. Daftar akun baru     0. Keluar
+(Kelola buku untuk admin tersedia di antarmuka web: streamlit run streamlit_app.py)"""
 
     while True:
         print(menu.format(nama=perpus.nama_perpustakaan))
@@ -103,7 +104,9 @@ def main():
                     peminjaman.pengguna_aktif = None
                     print("Logout berhasil.")
                 else:
-                    peminjaman.pengguna_aktif = login_dari_input()
+                    peminjaman.pengguna_aktif = login_dari_input(akun)
+            elif pilihan == "11":
+                signup_dari_input(akun)
             elif pilihan == "0":
                 print("Terima kasih.")
                 break
@@ -111,6 +114,8 @@ def main():
                 print("Menu tidak dikenal.")
         except (PenggunaError, PerpustakaanError) as e:
             print(f"Kesalahan: {e}")
+        finally:
+            simpan_sistem(sistem)    # simpan setiap ada perubahan (akun, peminjaman)
 
 
 if __name__ == "__main__":
