@@ -1,4 +1,5 @@
 from models.buku import Kategori
+from models.koleksi_buku import KoleksiError
 
 
 class PerpustakaanError(Exception):
@@ -42,3 +43,36 @@ class Perpustakaan:
         if not isinstance(kategori, Kategori):
             raise PerpustakaanError("Kategori tidak valid.")
         return self._koleksi.cari_by_kategori(kategori)
+
+    # ---------- Khusus admin: pengunjung tidak boleh mengubah data apa pun ----------
+
+    @staticmethod
+    def _wajib_admin(pengguna):
+        if pengguna is None or not pengguna.sedang_login:
+            raise PerpustakaanError("Silakan login terlebih dahulu.")
+        if not pengguna.is_admin:
+            raise PerpustakaanError("Hanya admin yang boleh mengubah data buku.")
+
+    def tambahBuku(self, pengguna, judul, nama_penulis, id_penerbit, kategori, harga, deskripsi=""):
+        self._wajib_admin(pengguna)
+        try:
+            return self._koleksi.tambah_buku(judul, nama_penulis, id_penerbit, kategori, harga,
+                                             deskripsi)
+        except KoleksiError as e:
+            raise PerpustakaanError(str(e)) from e
+
+    def editBuku(self, pengguna, id_buku, judul, nama_penulis, id_penerbit, kategori, harga,
+                 deskripsi=""):
+        self._wajib_admin(pengguna)
+        try:
+            return self._koleksi.edit_buku(id_buku, judul, nama_penulis, id_penerbit, kategori,
+                                           harga, deskripsi)
+        except KoleksiError as e:
+            raise PerpustakaanError(str(e)) from e
+
+    def hapusBuku(self, pengguna, id_buku):
+        self._wajib_admin(pengguna)
+        try:
+            return self._koleksi.hapus_buku(id_buku)
+        except KoleksiError as e:
+            raise PerpustakaanError(str(e)) from e
