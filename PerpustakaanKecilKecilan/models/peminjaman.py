@@ -4,8 +4,10 @@ from models.buku import Kategori
 LAMA_PINJAM = 7
 LAMA_PERPANJANG = 7
 MAKS_PERPANJANG = 2
+MAKS_PINJAMAN_AKTIF = 3
 DENDA_PER_HARI = 1000
 PESAN_BELUM_LOGIN = "Anda belum login. Silakan login terlebih dahulu."
+PESAN_ADMIN = "Akun admin tidak dapat meminjam buku."
 
 
 class Peminjaman:
@@ -15,6 +17,8 @@ class Peminjaman:
     - Konsol  : peminjaman(), perpanjang(), kembalikan()  (memakai input/print)
     - Antarmuka (Streamlit): pinjam_buku(), perpanjang_buku(), kembalikan_buku()
       yang menerima parameter dan mengembalikan (berhasil, pesan).
+
+    Hanya pengunjung yang bisa meminjam; admin mengelola koleksi saja.
     """
 
     def __init__(self, koleksi, pengguna_aktif=None, fungsi_login=None):
@@ -24,16 +28,40 @@ class Peminjaman:
         self.log_peminjaman = {}
         self._nomor = 0
 
+    def pulihkan_dari_akun(self, daftar_pengguna):
+        """Susun ulang log peminjaman aktif dan nomor terakhir dari riwayat semua pengguna."""
+        self.log_peminjaman = {}
+        nomor = 0
+        for p in daftar_pengguna:
+            for c in p.catatan_mentah():
+                nomor = max(nomor, int(c["id_peminjaman"].split("-")[1]))
+                if c["status_peminjaman"] == "DIPINJAM":
+                    self.log_peminjaman[c["id_buku"]] = c
+        self._nomor = nomor
+
     # login
     def sudah_login(self):
         return self.pengguna_aktif is not None and self.pengguna_aktif.sedang_login
+
+    def _cek_akses(self):
+        """Pesan error jika belum login / admin, None jika boleh lanjut."""
+        if not self.sudah_login():
+            return PESAN_BELUM_LOGIN
+        if self.pengguna_aktif.is_admin:
+            return PESAN_ADMIN
+        return None
 
     def __pastikan_login(self):
         if not self.sudah_login():
             print(PESAN_BELUM_LOGIN)
             if self.fungsi_login is not None:
                 self.pengguna_aktif = self.fungsi_login()
-        return self.sudah_login()
+        if not self.sudah_login():
+            return False
+        if self.pengguna_aktif.is_admin:
+            print(PESAN_ADMIN)
+            return False
+        return True
 
     def __input_tanggal(self, teks):
         input_tgl = input(f"{teks} (YYYY-MM-DD) [Enter untuk Hari Ini]: ")
@@ -45,7 +73,7 @@ class Peminjaman:
             print("Format tanggal salah!")
             return None
 
-    # Pinjam (Fitur 2, 3, 4) 
+    # Pinjam (Fitur 2, 3, 4)
     def _cek_pinjam(self, kode):
         item = self.koleksi.cari_by_id_buku(kode)
         if item is None:
@@ -54,6 +82,11 @@ class Peminjaman:
             return None, "Majalah hanya boleh dibaca di Perpustakaan"
         if not item.tersedia:
             return None, f"Tidak tersedia, status: {item.status}"
+        aktif = sum(1 for d in self.log_peminjaman.values()
+                    if d["id_pengguna"] == self.pengguna_aktif.id_pengguna)
+        if aktif >= MAKS_PINJAMAN_AKTIF:
+            return None, (f"Batas peminjaman aktif ({MAKS_PINJAMAN_AKTIF} buku) sudah tercapai. "
+                          "Kembalikan salah satu buku dulu.")
         return item, None
 
     def _lakukan_pinjam(self, item, tgl_pinjam):
@@ -83,8 +116,9 @@ class Peminjaman:
 
     def pinjam_buku(self, kode, tgl_pinjam=None):
         """Versi UI. Mengembalikan (berhasil, pesan)."""
-        if not self.sudah_login():
-            return False, PESAN_BELUM_LOGIN
+        akses = self._cek_akses()
+        if akses:
+            return False, akses
         item, error = self._cek_pinjam(kode)
         if error:
             return False, error
@@ -117,8 +151,8 @@ class Peminjaman:
         return item, data, None
 
     def _lakukan_perpanjang(self, data, tgl_sekarang):
-        if tgl_sekarang > data["jatuh_tempo"]:
-            hari = (tgl_sekarang - data["jatuh_tempo"]).days
+        if tgl_sekarang.date() > data["jatuh_tempo"].date():
+            hari = (tgl_sekarang.date() - data["jatuh_tempo"].date()).days
             return False, (f"Sudah lewat jatuh tempo {hari} hari. "
                            "Tidak bisa diperpanjang, silakan kembalikan.")
         if data["perpanjang"] >= MAKS_PERPANJANG:
@@ -130,8 +164,9 @@ class Peminjaman:
 
     def perpanjang_buku(self, kode, tgl_sekarang=None):
         """Versi UI. Mengembalikan (berhasil, pesan)."""
-        if not self.sudah_login():
-            return False, PESAN_BELUM_LOGIN
+        akses = self._cek_akses()
+        if akses:
+            return False, akses
         item, data, error = self._cek_perpanjang(kode)
         if error:
             return False, error
@@ -168,12 +203,13 @@ class Peminjaman:
         if hilang:
             data["denda"] = item.harga
             data["status_peminjaman"] = "HILANG"
+            item.tandai_hilang()
             del self.log_peminjaman[item.id_buku]
             return f"Koleksi hilang. Wajib ganti rugi sesuai harga buku: {item.harga_format}"
 
         baris = []
-        if tgl_kembali > data["jatuh_tempo"]:
-            hari_telat = (tgl_kembali - data["jatuh_tempo"]).days
+        if tgl_kembali.date() > data["jatuh_tempo"].date():
+            hari_telat = (tgl_kembali.date() - data["jatuh_tempo"].date()).days
             data["denda"] = hari_telat * DENDA_PER_HARI
             baris.append(f"Terlambat {hari_telat} hari. Denda keterlambatan: Rp {data['denda']:,}")
 
@@ -185,8 +221,9 @@ class Peminjaman:
 
     def kembalikan_buku(self, kode, hilang=False, tgl_kembali=None):
         """Versi UI. Mengembalikan (berhasil, pesan)."""
-        if not self.sudah_login():
-            return False, PESAN_BELUM_LOGIN
+        akses = self._cek_akses()
+        if akses:
+            return False, akses
         item, data, error = self._cek_kembalikan(kode)
         if error:
             return False, error
