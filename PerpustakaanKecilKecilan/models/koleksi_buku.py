@@ -53,10 +53,44 @@ NAMA_PENULIS = {
     "P05": "Ahmad Tohari",
 }
 
+# Deskripsi singkat (yang tidak tercantum memakai deskripsi bawaan)
+DESKRIPSI = {
+    "NOV-001": "Kisah sepuluh anak dari Belitung yang bersekolah di sekolah sederhana dan "
+               "berjuang meraih mimpi bersama guru-guru mereka.",
+    "NOV-002": "Lanjutan perjalanan Ikal dan Arai yang bermimpi melanjutkan sekolah hingga ke luar negeri.",
+    "NOV-003": "Petualangan Ikal dan Arai menjelajah Eropa untuk mengejar cita-cita mereka.",
+    "NOV-004": "Kisah Minke, pribumi terpelajar di masa kolonial, dan cintanya yang berbenturan "
+               "dengan ketidakadilan zaman.",
+    "NOV-005": "Minke mulai membuka mata terhadap penderitaan rakyat dan arus perubahan dunia "
+               "di awal abad ke-20.",
+    "NOV-006": "Minke bergerak dari seorang pelajar menjadi perintis pergerakan dan pers nasional.",
+    "NOV-007": "Novel tentang aktivis mahasiswa yang hilang dan keluarga yang terus mencari kebenaran.",
+    "NOV-008": "Enam santri dari berbagai daerah di sebuah pondok pesantren yang berani menggantungkan "
+               "mimpi setinggi-tingginya.",
+    "NOV-009": "Perjuangan Alif merantau untuk kuliah dan terus mengejar mimpi di tengah banyak rintangan.",
+    "NOV-010": "Kisah Srintil, penari ronggeng di dukuh kecil, di tengah gejolak politik tahun 1960-an.",
+}
+
+PREFIKS_ID = {
+    Kategori.NOVEL: "NOV",
+    Kategori.JURNAL: "JUR",
+    Kategori.KARYA_ILMIAH: "KIL",
+    Kategori.MAJALAH: "MAJ",
+}
+
 CONTOH_DIPINJAM = []
 
 FORMAT_BARIS = "{:<8} {:<8} {:<46} {:<10} {:<11} {:<13} {:>11} {:<9}"
 GARIS = "-" * 123
+
+
+class KoleksiError(Exception):
+    """Kesalahan pada pengelolaan data koleksi (data tidak valid, buku tidak ditemukan, dll)."""
+
+
+def deskripsi_bawaan(judul, kategori):
+    return (f"{judul} merupakan koleksi {kategori.label.lower()} perpustakaan. "
+            "Deskripsi lengkap belum diisi oleh admin.")
 
 
 class KoleksiBuku:
@@ -64,8 +98,8 @@ class KoleksiBuku:
 
     def __init__(self):
         self._daftar_buku = []
+        self._nama_penulis = dict(NAMA_PENULIS)
         self._isi_data_awal()
-
 
     def _isi_data_awal(self):
         for kategori, data in ((Kategori.NOVEL, DATA_NOVEL),
@@ -73,15 +107,17 @@ class KoleksiBuku:
                                (Kategori.KARYA_ILMIAH, DATA_KARYA_ILMIAH),
                                (Kategori.MAJALAH, DATA_MAJALAH)):
             for id_buku, id_judul, judul, id_penulis, id_penerbit, harga in data:
+                deskripsi = DESKRIPSI.get(id_buku) or deskripsi_bawaan(judul, kategori)
                 self._daftar_buku.append(
-                    Buku(id_buku, id_judul, judul, id_penulis, id_penerbit, kategori, harga))
+                    Buku(id_buku, id_judul, judul, id_penulis, id_penerbit, kategori, harga,
+                         deskripsi))
 
         for id_buku in CONTOH_DIPINJAM:
             self.cari_by_id_buku(id_buku).pinjam()
 
     def get_nama_penulis(self, id_penulis):
         """Ambil nama penulis dari ID. Jika tidak ada di pemetaan, kembalikan ID-nya."""
-        return NAMA_PENULIS.get(id_penulis, id_penulis)
+        return self._nama_penulis.get(id_penulis, id_penulis)
 
     def cari_by_id_buku(self, id_buku):
         """Cari satu buku berdasarkan ID Buku (unik). Mengembalikan None jika tidak ada."""
@@ -110,7 +146,6 @@ class KoleksiBuku:
         """Cari semua buku dalam satu kategori (untuk fitur pencarian kategori)."""
         return [b for b in self._daftar_buku if b.kategori == kategori]
 
-
     def get_semua_buku(self):
         return list(self._daftar_buku)
 
@@ -118,6 +153,110 @@ class KoleksiBuku:
         """Hanya buku yang saat ini tersedia untuk dipinjam."""
         return [b for b in self._daftar_buku if b.tersedia]
 
+    # ---------- Pengelolaan koleksi (dipakai admin lewat Perpustakaan) ----------
+
+    @staticmethod
+    def _angka_dari_id(teks, awalan):
+        """Ambil angka dari ID seperti 'J012' atau 'NOV-003'. Mengembalikan 0 jika tidak cocok."""
+        try:
+            return int(teks[len(awalan):].lstrip("-"))
+        except ValueError:
+            return 0
+
+    def _id_buku_baru(self, kategori):
+        prefiks = PREFIKS_ID[kategori]
+        terakhir = max((self._angka_dari_id(b.id_buku, prefiks)
+                        for b in self._daftar_buku if b.id_buku.startswith(prefiks + "-")),
+                       default=0)
+        return f"{prefiks}-{terakhir + 1:03d}"
+
+    def _id_judul_baru(self):
+        terakhir = max((self._angka_dari_id(b.id_judul, "J") for b in self._daftar_buku), default=0)
+        return f"J{terakhir + 1:03d}"
+
+    def _id_penulis(self, nama_atau_id):
+        """Cari ID penulis dari nama (atau ID). Jika belum ada, buat ID penulis baru."""
+        teks = nama_atau_id.strip()
+        for id_p, nama in self._nama_penulis.items():
+            if teks.lower() in (id_p.lower(), nama.lower()):
+                return id_p
+        id_dipakai = set(self._nama_penulis) | {b.id_penulis for b in self._daftar_buku}
+        if teks.lower() in {i.lower() for i in id_dipakai}:
+            return next(i for i in id_dipakai if i.lower() == teks.lower())
+        terakhir = max((self._angka_dari_id(i, "P") for i in id_dipakai), default=0)
+        id_baru = f"P{terakhir + 1:02d}"
+        self._nama_penulis[id_baru] = teks
+        return id_baru
+
+    @staticmethod
+    def _validasi(judul, nama_penulis, id_penerbit, kategori, harga):
+        if not isinstance(judul, str) or not judul.strip():
+            raise KoleksiError("Judul tidak boleh kosong.")
+        if not isinstance(nama_penulis, str) or not nama_penulis.strip():
+            raise KoleksiError("Penulis tidak boleh kosong.")
+        if not isinstance(id_penerbit, str) or not id_penerbit.strip():
+            raise KoleksiError("ID penerbit tidak boleh kosong.")
+        if not isinstance(kategori, Kategori):
+            raise KoleksiError("Kategori tidak valid.")
+        if isinstance(harga, bool) or not isinstance(harga, int) or harga < 0:
+            raise KoleksiError("Harga harus bilangan bulat, minimal 0.")
+
+    def tambah_buku(self, judul, nama_penulis, id_penerbit, kategori, harga, deskripsi=""):
+        self._validasi(judul, nama_penulis, id_penerbit, kategori, harga)
+        judul = judul.strip()
+        buku = Buku(self._id_buku_baru(kategori), self._id_judul_baru(), judul,
+                    self._id_penulis(nama_penulis), id_penerbit.strip().upper(), kategori, harga,
+                    deskripsi.strip() or deskripsi_bawaan(judul, kategori))
+        self._daftar_buku.append(buku)
+        return buku
+
+    def edit_buku(self, id_buku, judul, nama_penulis, id_penerbit, kategori, harga, deskripsi=""):
+        buku = self.cari_by_id_buku(id_buku)
+        if buku is None:
+            raise KoleksiError("Buku tidak ditemukan.")
+        self._validasi(judul, nama_penulis, id_penerbit, kategori, harga)
+        if kategori == Kategori.MAJALAH and buku.sedang_dipinjam:
+            raise KoleksiError("Buku yang sedang dipinjam tidak bisa diubah menjadi Majalah.")
+        judul = judul.strip()
+        buku.perbarui(judul, self._id_penulis(nama_penulis), id_penerbit.strip().upper(),
+                      kategori, harga, deskripsi.strip() or deskripsi_bawaan(judul, kategori))
+        return buku
+
+    def hapus_buku(self, id_buku):
+        buku = self.cari_by_id_buku(id_buku)
+        if buku is None:
+            raise KoleksiError("Buku tidak ditemukan.")
+        if buku.sedang_dipinjam:          # buku hilang boleh dihapus admin
+            raise KoleksiError("Buku sedang dipinjam, tidak bisa dihapus.")
+        self._daftar_buku.remove(buku)
+        return buku
+
+    # ---------- Penyimpanan (JSON) ----------
+
+    def ekspor(self):
+        """Ubah seluruh koleksi menjadi dict yang bisa disimpan sebagai JSON."""
+        return {
+            "nama_penulis": dict(self._nama_penulis),
+            "buku": [{
+                "id_buku": b.id_buku, "id_judul": b.id_judul, "judul": b.judul,
+                "id_penulis": b.id_penulis, "id_penerbit": b.id_penerbit,
+                "kategori": b.kategori.value, "harga": b.harga,
+                "deskripsi": b.deskripsi, "tersedia": b.tersedia, "hilang": b.hilang,
+            } for b in self._daftar_buku],
+        }
+
+    def muat(self, data):
+        """Ganti isi koleksi dengan data hasil ekspor()."""
+        daftar = []
+        for d in data["buku"]:
+            b = Buku(d["id_buku"], d["id_judul"], d["judul"], d["id_penulis"],
+                     d["id_penerbit"], Kategori(d["kategori"]), d["harga"],
+                     d.get("deskripsi", ""))
+            b.atur_tersedia(d.get("tersedia", True))
+            b.atur_hilang(d.get("hilang", False))
+            daftar.append(b)
+        self._daftar_buku = daftar
+        self._nama_penulis = dict(data.get("nama_penulis", {}))
 
     def tampilkan(self, daftar):
         """Tampilkan daftar buku dalam bentuk tabel, lengkap dengan status ketersediaan."""
