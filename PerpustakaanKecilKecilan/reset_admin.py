@@ -1,3 +1,8 @@
+"""Ganti password admin (sekaligus membuka kunci akun admin).
+
+Pakai:  python reset_admin.py "password-baru"
+Jika argumen dikosongkan, password akan ditanyakan.
+"""
 import getpass
 import sys
 
